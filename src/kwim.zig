@@ -1,5 +1,4 @@
 const std = @import("std");
-const posix = std.posix;
 const log = std.log.scoped(.kwim);
 
 const wayland = @import("wayland");
@@ -43,7 +42,10 @@ const ctx = Context.get();
 pub fn run(wl_display: *wl.Display, option: RunOption) !void {
     Context.check_init();
 
-    try dispatch_once(wl_display);
+    // Wait for the devices. The server sends them when it handles the bind
+    // requests. A poll with a timeout can stop before a slow server sends
+    // them, for example after a resume.
+    if (wl_display.roundtrip() != .SUCCESS) return error.RoundtripFailed;
 
     switch (option) {
         .apply => |cfg| {
@@ -57,22 +59,7 @@ pub fn run(wl_display: *wl.Display, option: RunOption) !void {
         }
     }
 
-    try dispatch_once(wl_display);
-}
-
-
-fn dispatch_once(wl_display: *wl.Display) !void {
-    const wayland_fd = wl_display.getFd();
-
-    var poll_fds = [_]posix.pollfd {
-        .{ .fd = wayland_fd, .events = posix.POLL.IN, .revents = 0 },
-    };
-
-    if (wl_display.flush() != .SUCCESS) return error.FlushFaield;
-
-    while (try posix.poll(&poll_fds, 100) > 0) {
-        if (poll_fds[0].revents & posix.POLL.IN != 0) {
-            if (wl_display.dispatch() != .SUCCESS) return error.DispatchFailed;
-        }
-    }
+    // Wait until the server handles the requests. If kwim disconnects
+    // before that, the server drops the requests that it did not read.
+    if (wl_display.roundtrip() != .SUCCESS) return error.RoundtripFailed;
 }
